@@ -1,17 +1,15 @@
 {
- "last_updated": 1796321782,
+ "last_updated": 1796377496,
  "sources": {
   "xbox": {
-   "status": "error",
-   "synced": 1796227989,
+   "status": "ok",
+   "synced": 1796377496,
    "games": 650,
-   "waiting": 11,
-   "error": "Could not find your Xbox user id (xuid) from OpenXBL. /account looked like {content: {version: int, currentRequests: int, maxRequests: int, periodInSeconds: int, limitType: str}, code: int}",
-   "errorAt": 1796321782
+   "waiting": 12
   },
   "playstation": {
    "status": "ok",
-   "synced": 1796321782,
+   "synced": 1796377496,
    "games": 128,
    "waiting": 0
   }
@@ -7415,7 +7413,7 @@
    "icon": "http://store-images.s-microsoft.com/image/apps.41744.14086924108488409.5098cc78-dcb3-4bc1-858f-48fa36bb7026.e990bffb-c0f2-4506-b06d-f537efb4b3ee",
    "platform": "Xbox Series X|S",
    "console": "xbox",
-   "total": 48,
+   "total": 58,
    "unlocked": 0,
    "percent": 0,
    "lastUnlock": 0

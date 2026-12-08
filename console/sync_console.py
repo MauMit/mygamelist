@@ -22,6 +22,7 @@ kept and the error is written to console-data.json "sources").
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from collections import deque
@@ -43,8 +44,17 @@ class ProviderError(Exception):
     pass
 
 
+class TransientError(ProviderError):
+    """A server error or timeout: worth trying again on a later run."""
+
+
 class BudgetExhausted(Exception):
     pass
+
+
+def redact_path(path):
+    """API path without query string or Xbox user ids (16-digit xuids), for logs and saved errors."""
+    return re.sub(r"/\d{15,17}(?=/|$)", "/<xuid>", path.split("?")[0])
 
 
 def log(msg):
@@ -131,17 +141,22 @@ class Xbox:
             raise BudgetExhausted()
         self.pace()
         self.calls += 1
-        r = self.s.get(XBL + path, timeout=40)
+        try:
+            r = self.s.get(XBL + path, timeout=40)
+        except requests.RequestException as e:
+            raise TransientError(f"OpenXBL {redact_path(path)} failed ({type(e).__name__})")
         if r.status_code in (401, 403):
             raise ProviderError("OpenXBL rejected the API key (OPENXBL_KEY). Check the secret.")
         if r.status_code == 429:
             raise BudgetExhausted()
+        if r.status_code >= 500 or r.status_code in (404, 408):
+            raise TransientError(f"OpenXBL {redact_path(path)} returned HTTP {r.status_code}")
         if r.status_code >= 400:
-            raise ProviderError(f"OpenXBL {path.split('?')[0]} returned HTTP {r.status_code}")
+            raise ProviderError(f"OpenXBL {redact_path(path)} returned HTTP {r.status_code}")
         try:
             data = r.json()
         except ValueError:
-            raise ProviderError(f"OpenXBL {path.split('?')[0]} did not return JSON")
+            raise TransientError(f"OpenXBL {redact_path(path)} did not return JSON")
         limit = self.rate_limit_info(data)
         if limit:
             # OpenXBL answers with its quota (HTTP 200) instead of data once the limit is used up
@@ -182,11 +197,18 @@ class Xbox:
         paths = [f"/achievements/x360/{xuid}/title/{title_id}", f"/achievements/player/{xuid}/{title_id}"]
         if not is360:
             paths.reverse()
+        last_error = None
+        answered = False  # at least one endpoint gave a real (possibly empty) answer
         for path in paths:
             items = []
             token = None
+            data = None
             for _ in range(6):
-                data = self.get(path + (f"?continuationToken={token}" if token else ""))
+                try:
+                    data = self.get(path + (f"?continuationToken={token}" if token else ""))
+                except TransientError as e:
+                    last_error = e  # try the other endpoint
+                    break
                 if isinstance(data, dict) and isinstance(data.get("content"), (dict, list)):
                     data = data["content"]
                 if isinstance(data, list):
@@ -198,10 +220,14 @@ class Xbox:
                     break
             if items:
                 return items
-            if not self.logged_empty:
+            if data is not None and not self.logged_empty:
                 self.logged_empty = True
                 log(f"Xbox: {path.split('/')[2]} gave no achievements for title {title_id}; "
                     f"response looked like {self.shape(data)}")
+            if data is not None:
+                answered = True
+        if last_error and not answered:
+            raise last_error  # every endpoint failed
         return []
 
     @staticmethod
@@ -300,7 +326,7 @@ class Xbox:
         elif not previous:
             log(f"Xbox: {len(titles)} titles; first one looked like {self.shape(titles[0])}")
 
-        games, fetched, waiting, skipped_empty = [], 0, 0, 0
+        games, fetched, waiting, skipped_empty, failed_titles = [], 0, 0, 0, 0
         seen = set()
         for t in titles:
             summary = t.get("achievement") or {}
@@ -333,6 +359,16 @@ class Xbox:
                 if old:
                     games.append(old)  # keep showing the old data until the next run
                 continue
+            except TransientError as e:
+                # One game's request failing (e.g. an OpenXBL timeout) only skips that game.
+                # It is retried with the other "empty" titles, so a title that always
+                # times out doesn't use up every run's budget.
+                failed_titles += 1
+                log(f"Xbox: skipped {t.get('name') or title_id} ({e})")
+                empty[title_id] = {"key": key, "checked": now, "error": True}
+                if old:
+                    games.append(old)
+                continue
             defs, earned = {}, {}
             for item in items:
                 aid, d, e = self.parse(item, title_id)
@@ -352,6 +388,7 @@ class Xbox:
                 del empty[tid]  # no longer in the title history
         log(f"Xbox: {len(games)} games, {fetched} updated, {self.calls} API calls"
             + (f", {skipped_empty} without achievement data skipped" if skipped_empty else "")
+            + (f", {failed_titles} failed (retried later)" if failed_titles else "")
             + (f", {waiting} waiting for the next run (rate limit)" if waiting else ""))
         return games, waiting
 

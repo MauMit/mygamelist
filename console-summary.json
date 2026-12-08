@@ -1,17 +1,15 @@
 {
- "last_updated": 1796695612,
+ "last_updated": 1796735932,
  "sources": {
   "xbox": {
-   "status": "error",
-   "synced": 1796435467,
+   "status": "ok",
+   "synced": 1796735932,
    "games": 650,
-   "waiting": 11,
-   "error": "Could not find your Xbox user id (xuid) from OpenXBL. /account looked like {content: {version: int, currentRequests: int, maxRequests: int, periodInSeconds: int, limitType: str}, code: int}",
-   "errorAt": 1796695612
+   "waiting": 11
   },
   "playstation": {
    "status": "ok",
-   "synced": 1796695612,
+   "synced": 1796735932,
    "games": 128,
    "waiting": 0
   }

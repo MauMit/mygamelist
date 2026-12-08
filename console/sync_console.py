@@ -31,6 +31,7 @@ from urllib.parse import parse_qs, urlparse
 import requests
 
 MAX_XBOX_CALLS = int(os.environ.get("MAX_XBOX_CALLS", "110"))
+EMPTY_RECHECK_DAYS = 14  # how long to trust "this Xbox title has no achievement data"
 MAX_PSN_TITLES = int(os.environ.get("MAX_PSN_TITLES", "500"))
 
 
@@ -119,9 +120,29 @@ class Xbox:
         if r.status_code >= 400:
             raise ProviderError(f"OpenXBL {path.split('?')[0]} returned HTTP {r.status_code}")
         try:
-            return r.json()
+            data = r.json()
         except ValueError:
             raise ProviderError(f"OpenXBL {path.split('?')[0]} did not return JSON")
+        limit = self.rate_limit_info(data)
+        if limit:
+            # OpenXBL answers with its quota (HTTP 200) instead of data once the limit is used up
+            log("Xbox: OpenXBL request limit reached ({currentRequests}/{maxRequests} per {periodInSeconds}s, {limitType})."
+                .format(**{k: limit.get(k, "?") for k in ("currentRequests", "maxRequests", "periodInSeconds", "limitType")}))
+            raise BudgetExhausted()
+        return data
+
+    @staticmethod
+    def rate_limit_info(data):
+        """The quota payload OpenXBL sends instead of data when the limit is reached."""
+        if not isinstance(data, dict):
+            return None
+        body = data.get("content") if isinstance(data.get("content"), dict) else data
+        if "maxRequests" in body and "currentRequests" in body and not (
+                body.keys() & {"titles", "profileUsers", "achievements", "people", "xuid"}):
+            return body
+        if data.get("code") == 429:
+            return body
+        return None
 
     @staticmethod
     def platform_label(devices):
@@ -234,7 +255,13 @@ class Xbox:
             return f"[{len(data)} items]"
         return type(data).__name__
 
-    def sync(self, previous):
+    def sync(self, previous, memo=None):
+        # memo["empty"]: titles whose achievement list came back empty, by title id ->
+        # {"key", "checked"}. They are asked again only when their progress changes,
+        # or after EMPTY_RECHECK_DAYS, so they don't use up every run's request budget.
+        memo = memo if memo is not None else {}
+        empty = memo.setdefault("empty", {})
+        now = int(time.time())
         history = self.get("/player/titleHistory")
         if isinstance(history, list):
             history = {"titles": history}
@@ -254,7 +281,8 @@ class Xbox:
         elif not previous:
             log(f"Xbox: {len(titles)} titles; first one looked like {self.shape(titles[0])}")
 
-        games, fetched, waiting = [], 0, 0
+        games, fetched, waiting, skipped_empty = [], 0, 0, 0
+        seen = set()
         for t in titles:
             summary = t.get("achievement") or {}
             total = summary.get("totalAchievements") or 0
@@ -265,9 +293,17 @@ class Xbox:
             key = "|".join(str(x) for x in (
                 summary.get("currentAchievements"), summary.get("currentGamerscore"),
                 summary.get("totalAchievements"), (t.get("titleHistory") or {}).get("lastTimePlayed")))
+            seen.add(title_id)
             old = previous.get(appid)
             if old and old.get("sync", {}).get("key") == key:
                 games.append(old)
+                continue
+            known_empty = empty.get(title_id)
+            if (known_empty and known_empty.get("key") == key
+                    and now - int(known_empty.get("checked") or 0) < EMPTY_RECHECK_DAYS * 86400):
+                skipped_empty += 1
+                if old:
+                    games.append(old)
                 continue
             try:
                 devices = t.get("devices") or []
@@ -284,13 +320,19 @@ class Xbox:
                 defs[aid] = d
                 earned[aid] = e
             if not defs:
+                empty[title_id] = {"key": key, "checked": now}
                 if old:
                     games.append(old)
                 continue
+            empty.pop(title_id, None)
             games.append(make_entry(appid, t.get("name") or appid, t.get("displayImage") or "",
                                     self.platform_label(t.get("devices")), "xbox", defs, earned, key))
             fetched += 1
+        if titles:
+            for tid in [k for k in empty if k not in seen]:
+                del empty[tid]  # no longer in the title history
         log(f"Xbox: {len(games)} games, {fetched} updated, {self.calls} API calls"
+            + (f", {skipped_empty} without achievement data skipped" if skipped_empty else "")
             + (f", {waiting} waiting for the next run (rate limit)" if waiting else ""))
         return games, waiting
 
@@ -358,7 +400,7 @@ class PlayStation:
                 return out
             offset = nxt
 
-    def sync(self, previous):
+    def sync(self, previous, memo=None):
         games, fetched, waiting = [], 0, 0
         for t in self.titles():
             comm_id = t.get("npCommunicationId")
@@ -467,6 +509,7 @@ def main():
             by_console[c][g["appid"]] = g
 
     sources = previous_doc.get("sources") or {}
+    memos = previous_doc.get("memo") if isinstance(previous_doc.get("memo"), dict) else {}
     failed = False
     results = {}
     now = int(time.time())
@@ -484,7 +527,7 @@ def main():
             continue
         try:
             client = cls(secret)
-            games, waiting = client.sync(by_console[name])
+            games, waiting = client.sync(by_console[name], memos.setdefault(name, {}))
             results[name] = games
             sources[name] = {"status": "ok", "synced": now, "games": len(games), "waiting": waiting}
         except BudgetExhausted:  # rate limit hit before anything was fetched: just try next run
@@ -499,7 +542,7 @@ def main():
             sources[name] = {**sources.get(name, {}), "status": "error", "error": message, "errorAt": now}
 
     games = sorted(results["xbox"] + results["playstation"], key=lambda g: g["info"]["name"].lower())
-    doc = {"last_updated": now, "sources": sources, "games": games}
+    doc = {"last_updated": now, "sources": sources, "memo": memos, "games": games}
     data_file.write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     summary = {"last_updated": now, "sources": sources, "games": [summarize(g) for g in games]}
     summary_file.write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")

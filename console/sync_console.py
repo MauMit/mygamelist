@@ -24,6 +24,7 @@ import json
 import os
 import sys
 import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -32,6 +33,9 @@ import requests
 
 MAX_XBOX_CALLS = int(os.environ.get("MAX_XBOX_CALLS", "110"))
 EMPTY_RECHECK_DAYS = 14  # how long to trust "this Xbox title has no achievement data"
+# OpenXBL free plan: 60 requests per 5 minutes (reported in its limit reply). Stay a bit under.
+XBOX_WINDOW_CALLS = int(os.environ.get("XBOX_WINDOW_CALLS", "55"))
+XBOX_WINDOW_SECONDS = 300
 MAX_PSN_TITLES = int(os.environ.get("MAX_PSN_TITLES", "500"))
 
 
@@ -106,11 +110,26 @@ class Xbox:
             "Accept-Language": "en-US",
         })
         self.calls = 0
+        self.recent = deque()
         self.logged_empty = False
+
+    def pace(self):
+        # OpenXBL allows XBOX_WINDOW_CALLS requests per XBOX_WINDOW_SECONDS: wait for room
+        # instead of running into the limit.
+        now = time.monotonic()
+        while self.recent and now - self.recent[0] >= XBOX_WINDOW_SECONDS:
+            self.recent.popleft()
+        if len(self.recent) >= XBOX_WINDOW_CALLS:
+            wait = XBOX_WINDOW_SECONDS - (now - self.recent[0]) + 1
+            log(f"Xbox: pausing {int(wait)}s for the OpenXBL request limit ({self.calls} calls so far).")
+            time.sleep(wait)
+            self.recent.clear()
+        self.recent.append(time.monotonic())
 
     def get(self, path):
         if self.calls >= MAX_XBOX_CALLS:
             raise BudgetExhausted()
+        self.pace()
         self.calls += 1
         r = self.s.get(XBL + path, timeout=40)
         if r.status_code in (401, 403):

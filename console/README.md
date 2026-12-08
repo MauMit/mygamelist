@@ -17,7 +17,7 @@ Each platform is optional. If its secret is missing, that platform is skipped.
    - Name: `OPENXBL_KEY`
    - Secret: the key
 
-The free plan allows 150 requests an hour. Each run uses at most 110, so a large first sync is spread over several hourly runs (about 35 games per run). After that, only games with new achievements are fetched.
+The free plan allows 60 requests per 5 minutes. The sync paces itself to stay under that (it pauses when needed) and makes at most 110 requests per run, so a large first sync is spread over several runs. After that, only games with new achievements are fetched. Games that OpenXBL returns no achievement list for are remembered and only checked again when their progress changes or after 14 days. If the limit is reached anyway, the run just tries again next time; it does not fail.
 
 ## PlayStation: `PSN_NPSSO`
 

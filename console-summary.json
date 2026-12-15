@@ -1,15 +1,15 @@
 {
- "last_updated": 1797262988,
+ "last_updated": 1797338614,
  "sources": {
   "xbox": {
-   "status": "waiting for rate limit",
-   "synced": 1797210000,
+   "status": "ok",
+   "synced": 1797338614,
    "games": 656,
    "waiting": 0
   },
   "playstation": {
    "status": "ok",
-   "synced": 1797262988,
+   "synced": 1797338614,
    "games": 128,
    "waiting": 0
   }
@@ -5521,7 +5521,7 @@
    "icon": "http://store-images.s-microsoft.com/image/apps.45491.13654268679289325.ececb946-5639-4e77-b347-9d188d4e7e02.d4615c02-237f-4ec6-8ec6-a84aaeed586f",
    "platform": "Xbox One",
    "console": "xbox",
-   "total": 75,
+   "total": 84,
    "unlocked": 0,
    "percent": 0,
    "lastUnlock": 0

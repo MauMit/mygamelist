@@ -1,15 +1,15 @@
 {
- "last_updated": 1797715416,
+ "last_updated": 1797728500,
  "sources": {
   "xbox": {
-   "status": "ok",
+   "status": "waiting for rate limit",
    "synced": 1797715416,
    "games": 656,
    "waiting": 0
   },
   "playstation": {
    "status": "ok",
-   "synced": 1797715416,
+   "synced": 1797728500,
    "games": 128,
    "waiting": 0
   }

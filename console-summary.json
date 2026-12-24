@@ -1,15 +1,17 @@
 {
- "last_updated": 1798082415,
+ "last_updated": 1798112012,
  "sources": {
   "xbox": {
-   "status": "ok",
+   "status": "error",
    "synced": 1798082415,
    "games": 656,
-   "waiting": 0
+   "waiting": 0,
+   "error": "OpenXBL /player/titleHistory returned HTTP 504",
+   "errorAt": 1798112012
   },
   "playstation": {
    "status": "ok",
-   "synced": 1798082415,
+   "synced": 1798112012,
    "games": 128,
    "waiting": 0
   }
